@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           build_dir="$RUNNER_TEMP/munch-next"
-          bash build-munch.sh next "$build_dir"
+          env -u ANDROID_NDK_ROOT bash -x build-munch.sh next "$build_dir"
           cd "$build_dir/results"
           zip=Munch-4.19.157-KSU-Next-AnyKernel3-TEST.zip
           unzip -tq "$zip"
