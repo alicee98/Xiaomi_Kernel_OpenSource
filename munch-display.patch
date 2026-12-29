@@ -1,0 +1,61 @@
+--- a/techpack/display/msm/dsi/dsi_panel.c
++++ b/techpack/display/msm/dsi/dsi_panel.c
+@@ -702,36 +702,6 @@
+ 	return 0;
+ }
+ 
+-static int dsi_panel_wled_register_a(struct dsi_panel *panel,
+-		struct dsi_backlight_config *bl)
+-{
+-	struct backlight_device *bd;
+-
+-	bd = backlight_device_get_by_type_a(BACKLIGHT_RAW);
+-	if (!bd) {
+-		DSI_ERR("[%s] fail raw backlight register\n", panel->name);
+-		return -EPROBE_DEFER;
+-	}
+-
+-	bl->raw_bd = bd;
+-	return 0;
+-}
+-
+-static int dsi_panel_wled_register_b(struct dsi_panel *panel,
+-		struct dsi_backlight_config *bl)
+-{
+-	struct backlight_device *bd;
+-
+-	bd = backlight_device_get_by_type_b(BACKLIGHT_RAW);
+-	if (!bd) {
+-		DSI_ERR("[%s] fail raw backlight register\n", panel->name);
+-		return -EPROBE_DEFER;
+-	}
+-
+-	bl->raw_bd = bd;
+-	return 0;
+-}
+-
+ static int dsi_panel_dcs_set_display_brightness_c2(struct mipi_dsi_device *dsi,
+ 			u32 bl_lvl)
+ {
+@@ -1037,20 +1007,13 @@
+ {
+ 	int rc = 0;
+ 	struct dsi_backlight_config *bl = &panel->bl_config;
+-	struct dsi_backlight_config *bl_slaver = &panel->bl_slaver_config;
+ 
+ 	if (panel->host_config.ext_bridge_mode)
+ 		return 0;
+ 
+ 	switch (bl->type) {
+ 	case DSI_BACKLIGHT_WLED:
+-		if (panel->mi_cfg.panel_id == 0x4C38314100420400){
+-			// L81A dual backlight
+-			rc = dsi_panel_wled_register_a(panel, bl);
+-			rc = dsi_panel_wled_register_b(panel, bl_slaver);
+-		}else{
+-			rc = dsi_panel_wled_register(panel, bl);
+-		}
++		rc = dsi_panel_wled_register(panel, bl);
+ 		break;
+ 	case DSI_BACKLIGHT_DCS:
+ 		break;

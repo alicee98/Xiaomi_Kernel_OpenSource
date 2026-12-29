@@ -1,0 +1,117 @@
+--- a/fs/erofs/data.c
++++ b/fs/erofs/data.c
+@@ -13,7 +13,7 @@
+ {
+ 	struct bio_vec *bvec;
+ 	blk_status_t err = bio->bi_status;
+-	struct bvec_iter_all iter_all;
++	unsigned int iter_all;
+ 
+ 	bio_for_each_segment_all(bvec, bio, iter_all) {
+ 		struct page *page = bvec->bv_page;
+--- a/fs/erofs/dir.c
++++ b/fs/erofs/dir.c
+@@ -33,7 +33,15 @@
+ 		unsigned int de_namelen;
+ 		unsigned char d_type;
+ 
+-		d_type = fs_ftype_to_dtype(de->file_type);
++		{
++			static const unsigned char types[] = {
++				DT_UNKNOWN, DT_REG, DT_DIR, DT_CHR, DT_BLK,
++				DT_FIFO, DT_SOCK, DT_LNK
++			};
++
++			d_type = de->file_type < ARRAY_SIZE(types) ?
++				types[de->file_type] : DT_UNKNOWN;
++		}
+ 
+ 		nameoff = le16_to_cpu(de->nameoff);
+ 		de_name = (char *)dentry_blk + nameoff;
+--- a/fs/erofs/internal.h
++++ b/fs/erofs/internal.h
+@@ -17,6 +17,9 @@
+ #include <linux/slab.h>
+ #include <linux/vmalloc.h>
+ #include "erofs_fs.h"
++#include <linux/mm_inline.h>
++#define EROFS_SUPER_MAGIC_V1 0xE0F5E1E2
++#define EROFS_FT_DIR 2
+ 
+ /* redefine pr_fmt "erofs: " */
+ #undef pr_fmt
+--- a/fs/erofs/namei.c
++++ b/fs/erofs/namei.c
+@@ -236,7 +236,7 @@
+ 	} else {
+ 		erofs_dbg("%s, %s (nid %llu) found, d_type %u", __func__,
+ 			  dentry->d_name.name, nid, d_type);
+-		inode = erofs_iget(dir->i_sb, nid, d_type == FT_DIR);
++		inode = erofs_iget(dir->i_sb, nid, d_type == EROFS_FT_DIR);
+ 	}
+ 	return d_splice_alias(inode, dentry);
+ }
+--- a/fs/erofs/super.c
++++ b/fs/erofs/super.c
+@@ -78,6 +78,16 @@
+ 	kmem_cache_free(erofs_inode_cachep, vi);
+ }
+ 
++static void erofs_rcu_cleanup(struct rcu_head *head)
++{
++	erofs_free_inode(container_of(head, struct inode, i_rcu));
++}
++
++static void erofs_destroy_inode(struct inode *inode)
++{
++	call_rcu(&inode->i_rcu, erofs_rcu_cleanup);
++}
++
+ static bool check_layout_compatibility(struct super_block *sb,
+ 				       struct erofs_super_block *dsb)
+ {
+@@ -600,7 +610,7 @@
+ const struct super_operations erofs_sops = {
+ 	.put_super = erofs_put_super,
+ 	.alloc_inode = erofs_alloc_inode,
+-	.free_inode = erofs_free_inode,
++	.destroy_inode = erofs_destroy_inode,
+ 	.statfs = erofs_statfs,
+ 	.show_options = erofs_show_options,
+ 	.remount_fs = erofs_remount,
+--- a/fs/erofs/utils.c
++++ b/fs/erofs/utils.c
+@@ -5,6 +5,22 @@
+  * Created by Gao Xiang <gaoxiang25@huawei.com>
+  */
+ #include "internal.h"
++
++/* On 4.19 the xarray low two bits encode the pointer tag. */
++static inline unsigned long xa_pointer_tag(const void *ptr)
++{
++	return (unsigned long)ptr & 3UL;
++}
++
++static inline void *xa_untag_pointer(const void *ptr)
++{
++	return (void *)((unsigned long)ptr & ~3UL);
++}
++
++static inline void *xa_tag_pointer(void *ptr, unsigned long tag)
++{
++	return (void *)((unsigned long)ptr | tag);
++}
+ #include <linux/pagevec.h>
+ 
+ struct page *erofs_allocpage(struct list_head *pool, gfp_t gfp, bool nofail)
+--- a/fs/erofs/zdata.c
++++ b/fs/erofs/zdata.c
+@@ -724,7 +724,7 @@
+ 	struct erofs_sb_info *sbi = NULL;
+ 	blk_status_t err = bio->bi_status;
+ 	struct bio_vec *bvec;
+-	struct bvec_iter_all iter_all;
++	unsigned int iter_all;
+ 
+ 	bio_for_each_segment_all(bvec, bio, iter_all) {
+ 		struct page *page = bvec->bv_page;

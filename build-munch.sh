@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Rebuild POCO F4 (munch) 4.19.157 comparison Images. These are not flashable ZIPs.
+# Rebuild POCO F4 (munch) 4.19.157 comparison Images and experimental AnyKernel3 archives.
 # Ubuntu/Debian x86_64: make gcc libc6-dev libssl-dev libelf-dev bc bison flex
-# m4 perl git coreutils curl unzip. Use a new work directory for every build.
+# m4 perl git coreutils curl unzip tar xz-utils python3. Use a new work directory for every build.
 # Usage: bash build-munch.sh stock /path/to/new-workdir
 #        bash build-munch.sh next  /path/to/another-workdir
 # Set ANDROID_NDK_ROOT to a local r21e install to avoid the NDK download.
 set -euo pipefail
+recipe=$(cd "$(dirname "$0")" && pwd)
+for item in munch-display.patch erofs-4.19.patch makezip.py ak-template.sh; do
+  test -r "$recipe/$item" || { echo "Missing $item" >&2; exit 1; }
+done
 variant=${1:?choose stock or next}
 case "$variant" in stock|next) ;; *) echo "Expected stock or next" >&2; exit 2;; esac
 mkdir -- "${2:?provide an unused work directory}"
@@ -29,7 +33,21 @@ git init -q src
 git -C src fetch --depth=1 https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git "$base"
 git -C src checkout -q --detach FETCH_HEAD
 test "$(git -C src rev-parse HEAD)" = "$base"
+# The Redmi K40S drop omits the display implementation required at link time.
+git clone --depth=1 --filter=blob:none --sparse -b dagu-s-oss https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git dagu
+test "$(git -C dagu rev-parse HEAD)" = 2f4aa27840d3b7bb61454de676f044fa0dd942c1
+git -C dagu sparse-checkout set techpack/display
+cp -R dagu/techpack/display src/techpack/
+git -C src apply "$recipe/munch-display.patch"
 if [[ "$variant" == next ]]; then
+  curl --fail --location --retry 3 https://cdn.kernel.org/pub/linux/kernel/v5.x/linux-5.4.290.tar.xz -o linux.tar.xz
+  echo '6cc73cf2a7f50580f7d8c7e99d2f2e8ada8b7d2f4e76f5896f0daf691cc2a456  linux.tar.xz' | sha256sum -c -
+  tar -xJf linux.tar.xz --strip-components=1 -C src linux-5.4.290/fs/erofs linux-5.4.290/include/trace/events/erofs.h
+  git -C src apply "$recipe/erofs-4.19.patch"
+  sed -i 's@drivers/staging/erofs/Kconfig@fs/erofs/Kconfig@g' src/drivers/staging/Kconfig
+  sed -i '/CONFIG_EROFS_FS.*erofs\//d' src/drivers/staging/Makefile
+  printf '\nobj-$(CONFIG_EROFS_FS) += erofs/\n' >>src/fs/Makefile
+  export LOCALVERSION=-KSUN
   git clone --branch v3.4.0-legacy --single-branch https://github.com/KernelSU-Next/KernelSU-Next.git ksun
   test "$(git -C ksun rev-parse HEAD)" = "$next"
   ln -s ../../ksun/kernel src/drivers/kernelsu
@@ -56,4 +74,17 @@ kmake Image
 test -s out/arch/arm64/boot/Image
 cat out/include/config/kernel.release
 sha256sum out/arch/arm64/boot/Image
-echo "Compile only. Check vendor module ABI before any device testing."
+git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
+test "$(git -C ak3 rev-parse HEAD)" = 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1 || {
+  git -C ak3 fetch --depth 1 origin 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+  git -C ak3 checkout --detach 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+}
+mkdir -p results
+cp "$recipe/ak-template.sh" .
+if [[ "$variant" == next ]]; then
+  ln -s out testout
+  python3 "$recipe/makezip.py" testout KSU-Next
+else
+  python3 "$recipe/makezip.py" out Base
+fi
+echo "Experimental only. Not compatible with the stock OS1.0.9.0.ULMIDXM vendor modules."
